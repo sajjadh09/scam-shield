@@ -148,7 +148,7 @@ export default async function handler(req, res) {
     if (!text) {
       return res.status(503).json({
         code: 'NO_API_KEY',
-        error: 'No AI key is configured yet. Check your Settings > Secrets panel to enable full screenshot analysis.',
+        error: 'Screenshot checks need the AI. Add GEMINI_API_KEY to the server's environment variables.',
       });
     }
     const result = heuristicResult(text);
@@ -160,10 +160,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const aiClient = new GoogleGenAI({
-    apiKey: key,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  const aiClient = new GoogleGenAI({ apiKey: key });
 
   const input = [];
   if (image) {

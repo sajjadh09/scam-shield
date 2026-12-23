@@ -11,7 +11,7 @@ import {
   SearchCheck,
   Languages,
 } from 'lucide-react';
-import heroShieldImg from '../assets/images/hero_shield_editorial_1798066107820.jpg';
+import heroShieldImg from '../assets/images/hero-shield.jpg';
 import { EXAMPLES, LANGUAGES } from '../lib/examples.js';
 import { analyzeText, detectLiveHints, heuristicResult } from '../lib/heuristics.js';
 import { extractTextFromImage } from '../lib/ocr.js';
@@ -195,7 +195,7 @@ export default function Checker({
       if (!r.ok) {
         if (image && (data.code === 'NO_API_KEY' || data.code === 'AI_ERROR' || r.status === 503)) {
           const fallbackNote = data.code === 'NO_API_KEY'
-            ? 'Showing on-device screenshot text scan and rule-based check. Add a Gemini API key in Settings > Secrets for full AI analysis in 18 languages.'
+            ? 'Showing on-device screenshot text scan and rule-based check. Full AI analysis in 18 languages turns on once the server has a Gemini API key.'
             : 'AI is busy right now. Showing on-device screenshot text scan and rule-based check instead.';
           out = await runLocalScreenshotCheck(fallbackNote);
           if (!out) return;

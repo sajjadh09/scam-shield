@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Search, ArrowRight, ShieldCheck } from 'lucide-react';
-import familyImg from '../assets/images/family_safety_editorial_1798066106670.jpg';
+import familyImg from '../assets/images/family-safety.jpg';
 import { PLAYBOOK, PLAYBOOK_CATEGORIES } from '../lib/examples.js';
 
 export default function Playbook({ onTestExample }) {
