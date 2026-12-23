@@ -1,40 +1,54 @@
-// Vercel serverless function: POST /api/check
+// Server endpoint: POST /api/check
 // Body: { text?: string, image?: { data: base64, mimeType: string }, language?: string }
-// Keeps the Gemini key on the server. Falls back to rule-based checks if no key.
+// Uses @google/genai Interactions API server-side when GEMINI_API_KEY is available.
+// Falls back cleanly to rule-based checks when no key is set or the API is busy.
 
+import { GoogleGenAI } from '@google/genai';
 import { analyzeText, heuristicResult, extractUrls } from '../src/lib/heuristics.js';
 
-// First model that answers wins. Override with GEMINI_MODEL if Google renames models.
-const MODELS = (process.env.GEMINI_MODEL || 'gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-3.1-flash-lite')
-  .split(',').map((m) => m.trim()).filter(Boolean);
+const MODELS = (process.env.GEMINI_MODEL || 'gemini-helium,gemini-3.5-flash-lite')
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
 const MAX_TEXT = 6000;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
-const SCHEMA = {
-  type: 'OBJECT',
+const RESPONSE_SCHEMA = {
+  type: 'object',
   properties: {
-    verdict: { type: 'STRING', enum: ['scam', 'suspicious', 'likely_safe'] },
-    risk_score: { type: 'INTEGER', description: '0 = clearly safe, 100 = certain scam' },
-    scam_type: { type: 'STRING', description: 'Short name, e.g. "Fake bank alert", "Advance-fee", "Job scam", "None"' },
-    summary: { type: 'STRING', description: 'One or two plain sentences a 12-year-old understands' },
+    verdict: { type: 'string', enum: ['scam', 'suspicious', 'likely_safe'] },
+    risk_score: { type: 'integer', description: '0 = clearly safe, 100 = certain scam' },
+    scam_type: { type: 'string', description: 'Short name, e.g. "Fake bank alert", "Advance-fee", "Job scam", "None"' },
+    summary: { type: 'string', description: 'One or two plain sentences a 12-year-old understands' },
     red_flags: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
         properties: {
-          flag: { type: 'STRING', description: 'Short label' },
-          quote: { type: 'STRING', description: 'Exact words copied from the message that show this flag, or empty' },
-          explanation: { type: 'STRING', description: 'Why this is a warning sign, one sentence' },
+          flag: { type: 'string', description: 'Short label' },
+          quote: { type: 'string', description: 'Exact words copied from the message that show this flag, or empty' },
+          explanation: { type: 'string', description: 'Why this is a warning sign, one sentence' },
         },
         required: ['flag', 'quote', 'explanation'],
       },
     },
-    safe_signs: { type: 'ARRAY', items: { type: 'STRING' } },
-    what_to_do: { type: 'ARRAY', items: { type: 'STRING' }, description: '2 to 4 concrete next steps' },
-    reply_suggestion: { type: 'STRING', description: 'A short safe reply the user could send, or empty if they should not reply at all' },
-    extracted_text: { type: 'STRING', description: 'If an image was given, the text read from it; else empty' },
+    safe_signs: { type: 'array', items: { type: 'string' } },
+    what_to_do: { type: 'array', items: { type: 'string' }, description: '2 to 4 concrete next steps' },
+    reply_suggestion: { type: 'string', description: 'A short safe reply the user could send, or empty if they should not reply at all' },
+    extracted_text: { type: 'string', description: 'If an image was given, the text read from it; else empty' },
   },
-  required: ['verdict', 'risk_score', 'scam_type', 'summary', 'red_flags', 'safe_signs', 'what_to_do', 'reply_suggestion', 'extracted_text'],
+  required: [
+    'verdict',
+    'risk_score',
+    'scam_type',
+    'summary',
+    'red_flags',
+    'safe_signs',
+    'what_to_do',
+    'reply_suggestion',
+    'extracted_text',
+  ],
 };
 
 function buildPrompt({ text, language, rules, hasImage }) {
@@ -113,10 +127,14 @@ export default async function handler(req, res) {
   const language = String(body.language || 'English').slice(0, 40);
   const image = body.image && body.image.data ? body.image : null;
 
-  if (!text && !image) return res.status(400).json({ error: 'Paste a message, link or screenshot first.' });
+  if (!text && !image) {
+    return res.status(400).json({ error: 'Paste a message, link or screenshot first.' });
+  }
   if (image) {
     const bytes = Math.ceil((image.data.length * 3) / 4);
-    if (bytes > MAX_IMAGE_BYTES) return res.status(413).json({ error: 'Image is too big. Use one under 4 MB.' });
+    if (bytes > MAX_IMAGE_BYTES) {
+      return res.status(413).json({ error: 'Image is too big. Use one under 4 MB.' });
+    }
     if (!/^image\/(png|jpe?g|webp|heic|heif)$/.test(image.mimeType || '')) {
       return res.status(400).json({ error: 'Use a PNG, JPG or WEBP image.' });
     }
@@ -127,67 +145,110 @@ export default async function handler(req, res) {
 
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
-    if (!text) return res.status(503).json({ error: 'Screenshot checks need the AI. Add GEMINI_API_KEY on the server.' });
+    if (!text) {
+      return res.status(503).json({
+        code: 'NO_API_KEY',
+        error: 'No AI key is configured yet. Check your Settings > Secrets panel to enable full screenshot analysis.',
+      });
+    }
     const result = heuristicResult(text);
-    return res.status(200).json({ ...result, rules, blocklist, note: 'AI is offline, showing rule-based check only.' });
+    return res.status(200).json({
+      ...result,
+      rules,
+      blocklist,
+      note: 'AI is not connected yet, showing rule-based check only.',
+    });
   }
 
-  const parts = [{ text: buildPrompt({ text, language, rules: { score: rules.score, matches: rules.matches, urls: rules.urls }, hasImage: !!image }) }];
-  if (image) parts.push({ inline_data: { mime_type: image.mimeType, data: image.data } });
+  const aiClient = new GoogleGenAI({
+    apiKey: key,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
 
-  try {
-    let r;
-    let usedModel = '';
-    for (const model of MODELS) {
-      r = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts }],
-            generationConfig: {
-              temperature: 0.2,
-              responseMimeType: 'application/json',
-              responseSchema: SCHEMA,
-            },
-          }),
+  const input = [];
+  if (image) {
+    input.push({
+      type: 'image',
+      mime_type: image.mimeType,
+      data: image.data,
+    });
+  }
+  input.push({
+    type: 'text',
+    text: buildPrompt({
+      text,
+      language,
+      rules: { score: rules.score, matches: rules.matches, urls: rules.urls },
+      hasImage: Boolean(image),
+    }),
+  });
+
+  let lastErr = null;
+  for (const model of MODELS) {
+    try {
+      const interaction = await aiClient.interactions.create({
+        model,
+        input,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RESPONSE_SCHEMA,
         },
-      );
-      usedModel = model;
-      // Try the next model if this one is gone, busy or rate-limited.
-      if (r.ok || ![404, 429, 500, 503].includes(r.status)) break;
-      console.warn('Model unavailable, trying next:', model, r.status);
-    }
+      });
 
-    if (!r.ok) {
-      const errText = await r.text();
-      console.error('Gemini error', r.status, errText.slice(0, 500));
-      if (text) {
-        return res.status(200).json({ ...heuristicResult(text), rules, blocklist, note: 'AI is busy right now, showing rule-based check only.' });
+      const raw = (interaction.output_text || '{}').trim();
+      const parsed = JSON.parse(raw);
+
+      // Re-run rule scanner on combined text + screenshot extracted text
+      const combinedText = [text, parsed.extracted_text].filter(Boolean).join('\n').trim();
+      const combinedRules = analyzeText(combinedText);
+      const combinedBlocklist = blocklist.length
+        ? blocklist
+        : await safeBrowsing(extractUrls(parsed.extracted_text || ''));
+
+      if (combinedBlocklist.length) {
+        parsed.verdict = 'scam';
+        parsed.risk_score = Math.max(parsed.risk_score || 0, 95);
+        parsed.red_flags = [
+          {
+            flag: "Link is on Google's danger list",
+            quote: combinedBlocklist[0].url,
+            explanation: `Google Safe Browsing marks it as ${combinedBlocklist[0].threat.toLowerCase().replace(/_/g, ' ')}.`,
+          },
+          ...(parsed.red_flags || []),
+        ];
       }
-      return res.status(502).json({ error: 'The AI could not read this right now. Try again in a minute.' });
+      parsed.risk_score = Math.max(0, Math.min(100, Math.round(parsed.risk_score || 0)));
+
+      return res.status(200).json({
+        ...parsed,
+        rules: combinedRules,
+        blocklist: combinedBlocklist,
+        source: 'ai',
+        model,
+      });
+    } catch (err) {
+      lastErr = err;
+      const status = err?.status || err?.code;
+      console.warn('Gemini model attempt failed:', model, status, err?.message?.slice(0, 200));
+      if (![404, 429, 500, 503].includes(Number(status))) {
+        break;
+      }
     }
-
-    const data = await r.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '{}';
-    const ai = JSON.parse(raw);
-
-    // A known-bad link on Google's list always wins.
-    if (blocklist.length) {
-      ai.verdict = 'scam';
-      ai.risk_score = Math.max(ai.risk_score || 0, 95);
-      ai.red_flags = [
-        { flag: 'Link is on Google\'s danger list', quote: blocklist[0].url, explanation: `Google Safe Browsing marks it as ${blocklist[0].threat.toLowerCase().replace(/_/g, ' ')}.` },
-        ...(ai.red_flags || []),
-      ];
-    }
-    ai.risk_score = Math.max(0, Math.min(100, Math.round(ai.risk_score || 0)));
-
-    return res.status(200).json({ ...ai, rules, blocklist, source: 'ai', model: usedModel });
-  } catch (e) {
-    console.error(e);
-    if (text) return res.status(200).json({ ...heuristicResult(text), rules, blocklist, note: 'AI had a problem, showing rule-based check only.' });
-    return res.status(500).json({ error: 'Something went wrong. Try again.' });
   }
+
+  console.error('Gemini error:', lastErr?.message || lastErr);
+  if (text) {
+    return res.status(200).json({
+      ...heuristicResult(text),
+      rules,
+      blocklist,
+      note: 'AI is temporarily unavailable, showing rule-based check only.',
+    });
+  }
+  return res.status(502).json({
+    code: 'AI_ERROR',
+    error: 'The AI could not read this screenshot right now. Please try again shortly.',
+  });
 }

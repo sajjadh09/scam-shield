@@ -1,0 +1,8 @@
+{
+  "name": "Scam Shield",
+  "description": "Paste a message, link or screenshot and find out in seconds if it's a scam, why, and what to do.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -140,6 +140,59 @@ export function analyzeUrl(href) {
   return { url: href, host, flags, score: Math.min(score, 100) };
 }
 
+// Detailed URL breakdown for the forensic link inspector table.
+export function inspectUrlDetails(href) {
+  const base = analyzeUrl(href);
+  try {
+    const u = new URL(href);
+    const host = u.hostname.toLowerCase();
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    const domain = isIp ? host : registrableDomain(host);
+    const subdomain = !isIp && host.length > domain.length
+      ? host.slice(0, host.length - domain.length - 1)
+      : '';
+    const tld = isIp ? 'IP' : (host.split('.').pop() || '');
+    return {
+      ...base,
+      protocol: u.protocol.replace(':', '').toUpperCase(),
+      hasHttps: u.protocol === 'https:',
+      domain,
+      subdomain: subdomain || '—',
+      tld,
+      path: u.pathname && u.pathname !== '/' ? u.pathname : '/',
+      isIp,
+      isShortener: SHORTENERS.includes(host),
+      isPunycode: host.startsWith('xn--') || host.includes('.xn--'),
+    };
+  } catch {
+    return {
+      ...base,
+      protocol: '—',
+      hasHttps: false,
+      domain: base.host || '—',
+      subdomain: '—',
+      tld: '—',
+      path: '—',
+      isIp: false,
+      isShortener: false,
+      isPunycode: false,
+    };
+  }
+}
+
+// Fast client-side preview hints while typing or pasting.
+export function detectLiveHints(text = '') {
+  if (!text.trim()) return { urlCount: 0, signals: [] };
+  const urls = extractUrls(text);
+  const signals = [];
+  for (const p of PATTERNS) {
+    if (p.re.test(text)) signals.push(p.label);
+    p.re.lastIndex = 0;
+  }
+  const hasBadUrl = urls.some((u) => analyzeUrl(u).score >= 15);
+  return { urlCount: urls.length, hasBadUrl, signals: signals.slice(0, 3) };
+}
+
 export function analyzeText(text = '') {
   const matches = [];
   let score = 0;
@@ -185,7 +238,9 @@ export function heuristicResult(text = '') {
       ? 'No common scam signs found. Stay careful with links and money requests.'
       : 'This message shows common scam signs. Do not click links, pay, or share codes.',
     red_flags: redFlags,
-    safe_signs: [],
+    safe_signs: h.verdict === 'likely_safe'
+      ? ['No urgent threats or requests for OTPs, PINs, or passwords detected.', 'No suspicious or lookalike web links spotted.']
+      : [],
     what_to_do: h.verdict === 'likely_safe'
       ? ['If it asks for money or codes later, stop and check again.']
       : [
