@@ -148,7 +148,7 @@ export default async function handler(req, res) {
     if (!text) {
       return res.status(503).json({
         code: 'NO_API_KEY',
-        error: 'Screenshot checks need the AI. Add GEMINI_API_KEY to the server's environment variables.',
+        error: 'Screenshot checks need the AI. Add GEMINI_API_KEY to the server environment variables.',
       });
     }
     const result = heuristicResult(text);
