@@ -80,6 +80,11 @@ export default function Checker({
 
   useEffect(() => {
     if (focusSignal > 0) {
+      // "New check" starts fresh: clear the old message, screenshot and result.
+      setText('');
+      setImage(null);
+      setResult(null);
+      setError('');
       textareaRef.current?.focus();
     }
   }, [focusSignal]);

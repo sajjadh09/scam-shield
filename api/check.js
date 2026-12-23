@@ -6,7 +6,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { analyzeText, heuristicResult, extractUrls } from '../src/lib/heuristics.js';
 
-const MODELS = (process.env.GEMINI_MODEL || 'gemini-helium,gemini-3.5-flash-lite')
+const MODELS = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite,gemini-helium')
   .split(',')
   .map((m) => m.trim())
   .filter(Boolean);
